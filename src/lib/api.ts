@@ -1,4 +1,9 @@
+import { browser } from '$app/env';
+
 const API_BASE = 'https://api.215123.cn';
+
+/** localStorage 中承载 satoken 的键名。 */
+const TOKEN_KEY = 'hh_token';
 
 export interface LoginResult {
   token: string;
@@ -38,9 +43,26 @@ export function isValidOpenId(value: string): boolean {
 /** 网络层/服务器故障，重试可能成功；与「凭证无效」相区分。 */
 export class ApiNetworkError extends Error {}
 
-let token: string | null = null;
+/** 读取本机保存的 satoken。 */
+function readToken(): string | null {
+  if (!browser) return null;
+  return localStorage.getItem(TOKEN_KEY);
+}
 
-async function mint(openId: string): Promise<void> {
+/** 保存 satoken 到本机。 */
+function writeToken(token: string): void {
+  if (!browser) return;
+  localStorage.setItem(TOKEN_KEY, token);
+}
+
+/** 清除本机保存的 satoken。 */
+export function clearToken(): void {
+  if (!browser) return;
+  localStorage.removeItem(TOKEN_KEY);
+}
+
+/** 用 openId 换发 satoken，并保存到本机。 */
+async function mint(openId: string): Promise<string> {
   let res: Response;
   try {
     res = await fetch(
@@ -63,7 +85,8 @@ async function mint(openId: string): Promise<void> {
   if (!body.success || body.code !== 200 || !body.data?.token) {
     throw new Error(`Open ID 无效或登录失败：${body.message ?? `HTTP ${res.status}`}`);
   }
-  token = body.data.token;
+  writeToken(body.data.token);
+  return body.data.token;
 }
 
 export type VerifyResult =
@@ -75,7 +98,6 @@ export type VerifyResult =
  * 信息用于展示。调用方只应在 `ok` 为真时保存该 openId。
  */
 export async function verifyOpenId(openId: string): Promise<VerifyResult> {
-  token = null;
   try {
     await mint(openId);
   } catch (e) {
@@ -94,9 +116,9 @@ export async function verifyOpenId(openId: string): Promise<VerifyResult> {
 }
 
 async function apiGet<T>(path: string, openId: string, retry = true): Promise<T> {
-  if (!token) await mint(openId);
+  const token = readToken() ?? (await mint(openId));
   const res = await fetch(`${API_BASE}${path}`, {
-    headers: { satoken: token! }
+    headers: { satoken: token }
   });
   const body = (await res.json()) as {
     success: boolean;
@@ -109,9 +131,8 @@ async function apiGet<T>(path: string, openId: string, retry = true): Promise<T>
     body.message?.includes('认证失败') ||
     (typeof body.data === 'string' && body.data.trim() === '--');
   if (authFailed && retry) {
-    // The satoken was kicked (e.g. by the mini program re-logging in);
-    // mint a fresh one and retry exactly once.
-    token = null;
+    // satoken 被顶掉（小程序重新登录会顶掉），清除后换发一次并重试。
+    clearToken();
     return apiGet(path, openId, false);
   }
   if (!body.success || body.code !== 200) {

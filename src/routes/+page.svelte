@@ -208,8 +208,9 @@
   }
 
   function forget() {
-    if (!confirm('清除本机保存的 Open ID？')) return;
+    if (!confirm('清除本机保存的 Open ID 与凭证？')) return;
     localStorage.removeItem(OPENID_KEY);
+    api.clearToken();
     openid = null;
     qrPath = null;
     qrModules = null;
